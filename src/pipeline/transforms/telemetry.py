@@ -1,22 +1,45 @@
+import math
 from typing import Any
+
+_TELEMETRY_BOUNDS: dict[str, tuple[float, float | None]] = {
+    "temperature_c": (-273.15, 2000.0),
+    "pressure_psi": (0.0, None),
+    "vibration_mm_s": (0.0, None),
+    "power_consumption_kw": (0.0, None),
+}
+
+
+def _normalize_metric(value: Any, min_val: float, max_val: float | None) -> float:
+    """Coerce a telemetry reading to a finite float clamped within physical bounds."""
+    if value is None:
+        numeric = 0.0
+    else:
+        numeric = float(value)
+        if not math.isfinite(numeric):
+            numeric = 0.0
+
+    numeric = max(min_val, numeric)
+    if max_val is not None:
+        numeric = min(max_val, numeric)
+    return numeric
+
 
 def clean_telemetry(payload: dict[str, Any]) -> dict[str, Any]:
     """Clean and normalize telemetry data."""
     cleaned = payload.copy()
-    
-    # Null handling
-    for key in ['temperature_c', 'pressure_psi', 'vibration_mm_s', 'power_consumption_kw']:
-        if cleaned.get(key) is None:
-            cleaned[key] = 0.0
-            
-    # Value clipping to prevent insane values
-    if 'temperature_c' in cleaned:
-        cleaned['temperature_c'] = max(-273.15, min(2000.0, float(cleaned['temperature_c'])))
-        
-    if 'pressure_psi' in cleaned:
-        cleaned['pressure_psi'] = max(0.0, float(cleaned['pressure_psi']))
-        
-    if 'vibration_mm_s' in cleaned:
-        cleaned['vibration_mm_s'] = max(0.0, float(cleaned['vibration_mm_s']))
-        
+
+    for key, (min_val, max_val) in _TELEMETRY_BOUNDS.items():
+        cleaned[key] = _normalize_metric(cleaned.get(key), min_val, max_val)
+
+    if "units_produced" in cleaned:
+        raw_produced = cleaned["units_produced"]
+        cleaned["units_produced"] = 0 if raw_produced is None else max(0, int(raw_produced))
+
+    if "units_passed" in cleaned:
+        raw_passed = cleaned["units_passed"]
+        units_passed = 0 if raw_passed is None else max(0, int(raw_passed))
+        if "units_produced" in cleaned:
+            units_passed = min(units_passed, cleaned["units_produced"])
+        cleaned["units_passed"] = units_passed
+
     return cleaned
