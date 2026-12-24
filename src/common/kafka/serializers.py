@@ -11,10 +11,15 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def _reject_non_finite_constant(value: str) -> Any:
+    """Reject non-standard JSON constants such as NaN and Infinity."""
+    raise ValueError(f"Non-finite JSON constant is not allowed: {value}")
 
 
 def serialize_json(data: dict[str, Any]) -> bytes:
@@ -32,7 +37,7 @@ def serialize_json(data: dict[str, Any]) -> bytes:
             return obj.decode("utf-8", errors="replace")
         raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
 
-    return json.dumps(data, default=_default).encode("utf-8")
+    return json.dumps(data, default=_default, allow_nan=False).encode("utf-8")
 
 
 def deserialize_json(data: bytes) -> dict[str, Any]:
@@ -42,10 +47,19 @@ def deserialize_json(data: bytes) -> dict[str, Any]:
     Returns empty dict on failure (logs error).
     """
     try:
-        return json.loads(data.decode("utf-8"))
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        parsed = json.loads(
+            data.decode("utf-8"),
+            parse_constant=_reject_non_finite_constant,
+        )
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as e:
         logger.error("Failed to deserialize Kafka message: %s", e)
         return {}
+
+    if not isinstance(parsed, dict):
+        logger.error("Expected JSON object from Kafka message, got %s", type(parsed).__name__)
+        return {}
+
+    return parsed
 
 
 def make_event_id() -> str:
@@ -55,7 +69,7 @@ def make_event_id() -> str:
 
 def make_timestamp() -> str:
     """Generate an ISO-8601 UTC timestamp for Kafka messages."""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def wrap_telemetry_event(
